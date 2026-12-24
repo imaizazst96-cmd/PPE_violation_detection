@@ -10,7 +10,7 @@ def banner(people):
     missing = [name for item, name in NAMES.items()
                if any("no_" + item in labels for labels in people)]
     unknown = [name for item, name in NAMES.items()
-               if any(item not in labels and "no_" + item not in labels for labels in people)]
+               if any("review_" + item in labels and item not in labels and "no_" + item not in labels for labels in people)]
     if missing:
         message = r"{\3c&H20209F&}WARNING - Possible missing: " + ", ".join(missing)
         if unknown:
@@ -18,7 +18,9 @@ def banner(people):
         return message
     if unknown:
         return "CHECK - PPE unconfirmed: " + ", ".join(unknown)
-    return "All four PPE categories detected on each sampled person"
+    if all(set(NAMES).issubset(labels) for labels in people):
+        return "All four PPE categories detected on each sampled person"
+    return "Limited assessment - some body regions could not be assessed"
 
 
 def timestamp(seconds):
