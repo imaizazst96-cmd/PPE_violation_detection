@@ -3,7 +3,7 @@ from threading import Lock
 from huggingface_hub import hf_hub_download
 from ultralytics import YOLO
 
-ITEMS = ("helmet", "goggles", "glove")
+ITEMS = ("helmet", "goggles", "glove", "shoes")
 
 
 class Detector:
@@ -22,9 +22,5 @@ class Detector:
         with self.lock:
             result = self.model.predict(frame, device="cpu", imgsz=640, conf=threshold,
                                         verbose=False)[0]
-            keep = [i for i, box in enumerate(result.boxes)
-                    if result.names[int(box.cls.item())].removeprefix("no_") in ITEMS]
-            result = result[keep]
-            labels = [result.names[int(i)] for i in result.boxes.cls.tolist()]
-            flags = sorted({name[3:] for name in labels if name.startswith("no_")})
-            return flags, labels, result.plot() if flags else None
+            return sorted({result.names[int(i)][3:] for i in result.boxes.cls.tolist()
+                           if result.names[int(i)] in {"no_" + item for item in ITEMS}})

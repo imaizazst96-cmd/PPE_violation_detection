@@ -1,67 +1,49 @@
-from contextlib import closing
-import csv
-import io
 import logging
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
 
 import streamlit as st
 
 from detector import Detector
-from video import MAX_SAMPLES, samples
+from render import render
+from video import inspect_video
 
-st.set_page_config(page_title="Construction PPE Review")
-st.title("Construction PPE Review")
-st.write("Review sampled video frames for possible missing helmets, goggles and gloves.")
-
+st.set_page_config(page_title="Construction PPE Video Review")
+st.title("Construction PPE Video Review")
+st.write("Upload a site video to play it back with on-screen warnings for missing helmets, goggles, gloves and safety shoes.")
+st.caption("Checks about once per second, for up to the first two minutes. Each banner shows the latest sample. Review warnings against the footage.")
 
 @st.cache_resource
-def load_detector():
+def detector():
     return Detector()
 
-
-with st.form("review"):
-    upload = st.file_uploader("Site video (up to 50 MB)", type=["mp4", "mov", "avi"])
-    interval = st.selectbox("Sample one frame every (seconds)", [1, 2, 5])
-    threshold = st.slider("Detection confidence threshold", 0.1, 0.9, 0.4, 0.05)
-    run = st.form_submit_button("Analyze video")
-
-if run:
-    if upload is None or upload.size > 50 * 1024**2:
-        st.error("Choose a video up to 50 MB.")
+file = st.file_uploader("Site video · up to 50 MB", type=["mp4", "mov", "avi"])
+if file:
+    if file.size > 50 * 1024**2:
+        st.error("Please upload a clip under 50 MB.")
         st.stop()
-    st.caption(f"Reviewing up to {MAX_SAMPLES} samples from the start. Times are approximate.")
-    rows = []
-    flagged = analyzed = 0
-    try:
-        with st.spinner("Loading detector and checking frames…"):
-            model = load_detector()
-            with closing(samples(upload, interval)) as frames:
-                for second, frame in frames:
-                    if frame is None:
-                        rows.append((second, "Unreadable frame", ""))
-                        continue
-                    missing, labels, preview = model.inspect(frame, threshold)
-                    analyzed += 1
-                    if missing:
-                        flagged += 1
-                        status = "Review possible missing " + ", ".join(missing)
-                        if flagged <= 5:
-                            st.image(preview, channels="BGR", caption=f"{second}s · {status}")
-                    else:
-                        status = "No explicit missing-PPE detection"
-                    rows.append((second, status, ", ".join(labels)))
-    except Exception as error:
-        logging.exception("Video review failed")
-        st.error(f"Review incomplete. {type(error).__name__}: {error}")
-        st.stop()
-    if not analyzed:
-        st.error("Unable to assess this video. No sampled frames could be analyzed.")
-        st.stop()
-    st.write(f"{flagged} flagged / {analyzed} analyzed · {len(rows)-analyzed} unreadable samples")
-    st.caption("Only explicit missing-PPE predictions trigger flags. Review the footage to "
-               "confirm each finding. The app does not track individual workers or certify compliance.")
-    report = io.StringIO()
-    writer = csv.writer(report)
-    writer.writerow(["Approximate second", "Review result", "Detected PPE labels"])
-    writer.writerows(rows)
-    st.download_button("Download frame report", report.getvalue(), "ppe_review.csv",
-                       mime="text/csv", on_click="ignore")
+    if st.session_state.get("source") != file.file_id:
+        st.session_state.pop("movie", None)
+        st.session_state.source = file.file_id
+    if st.button("Analyze and prepare playback"):
+        st.session_state.pop("movie", None)
+        status = st.empty()
+        try:
+            with TemporaryDirectory() as folder:
+                directory = Path(folder)
+                source = directory / ("input" + Path(file.name).suffix)
+                file.seek(0)
+                with source.open("wb") as target:
+                    shutil.copyfileobj(file, target)
+                status.info("Loading PPE model…")
+                checks, end = inspect_video(source, detector(), lambda s: status.info(f"Checking video at {s}s…"))
+                status.info("Adding timed warnings to the video…")
+                st.session_state.movie = render(directory, source, checks, end).read_bytes()
+            status.empty()
+        except Exception as error:
+            logging.exception("Playback preparation failed")
+            status.error(f"Could not prepare playback: {error}")
+    if "movie" in st.session_state:
+        st.video(st.session_state.movie, format="video/mp4")
+        st.download_button("Download video with warnings", st.session_state.movie, "ppe_review.mp4", "video/mp4")

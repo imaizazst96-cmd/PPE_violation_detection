@@ -1,35 +1,36 @@
 import math
-from pathlib import Path
-import shutil
-from tempfile import TemporaryDirectory
-
 import cv2
 
-MAX_SAMPLES = 120
+LIMIT = 120
 
 
-def samples(upload, interval):
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / ("input" + Path(upload.name).suffix.lower())
-        upload.seek(0)
-        with path.open("wb") as target:
-            shutil.copyfileobj(upload, target)
-        cap = cv2.VideoCapture(str(path))
-        try:
-            fps = cap.get(cv2.CAP_PROP_FPS)
-            count = cap.get(cv2.CAP_PROP_FRAME_COUNT)
-            if not cap.isOpened() or not math.isfinite(fps) or fps <= 0:
-                raise ValueError("Cannot read video timing. Try an H.264 MP4 export.")
-            if not math.isfinite(count) or count < 1:
-                raise ValueError("Frame count unavailable. Try an H.264 MP4 export.")
-            for i in range(MAX_SAMPLES):
-                index = round(i * interval * fps)
-                if index >= count:
-                    break
-                if i and not cap.set(cv2.CAP_PROP_POS_FRAMES, index):
-                    yield i * interval, None
-                    continue
-                ok, frame = cap.read()
-                yield i * interval, frame if ok else None
-        finally:
-            cap.release()
+def inspect_video(path, detector, progress):
+    cap = cv2.VideoCapture(str(path))
+    checks = []
+    try:
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        if not cap.isOpened() or not math.isfinite(fps) or fps <= 0:
+            raise ValueError("Unreadable video timing. Try an H.264 MP4.")
+        last = -1
+        next_check = 0
+        index = 0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            clock = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+            if not math.isfinite(clock) or clock <= last:
+                clock = last + 1 / fps if index else 0
+            if clock >= LIMIT:
+                return checks, LIMIT
+            if clock >= next_check or not checks:
+                checks.append((clock, detector.inspect(frame, 0.4)))
+                next_check = int(clock) + 1
+                progress(int(clock))
+            last = clock
+            index += 1
+        if not checks:
+            raise ValueError("No frames could be read.")
+        return checks, min(LIMIT, last + 1 / fps)
+    finally:
+        cap.release()
