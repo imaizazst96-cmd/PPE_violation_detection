@@ -4,6 +4,23 @@ import subprocess
 NAMES = {"glove": "gloves", "shoes": "safety shoes", "goggles": "goggles", "helmet": "helmet"}
 
 
+def banner(people):
+    if not people:
+        return "No person detected - PPE assessment unavailable"
+    missing = [name for item, name in NAMES.items()
+               if any("no_" + item in labels for labels in people)]
+    unknown = [name for item, name in NAMES.items()
+               if any(item not in labels and "no_" + item not in labels for labels in people)]
+    if missing:
+        message = r"{\3c&H20209F&}WARNING - Possible missing: " + ", ".join(missing)
+        if unknown:
+            message += r"\NUnconfirmed on one or more people: " + ", ".join(unknown)
+        return message
+    if unknown:
+        return "CHECK - PPE unconfirmed: " + ", ".join(unknown)
+    return "All four PPE categories detected on each sampled person"
+
+
 def timestamp(seconds):
     ticks = round(seconds * 100)
     return f"{ticks // 360000}:{ticks // 6000 % 60:02}:{ticks // 100 % 60:02}.{ticks % 100:02}"
@@ -23,10 +40,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines = []
     for index, (start, items) in enumerate(checks):
         stop = checks[index+1][0] if index+1 < len(checks) else end
-        label = ("WARNING - Possible missing: " + ", ".join(NAMES[x] for x in items)
-                 if items else "No missing PPE flagged in this sample")
-        if items:
-            label = r"{\3c&H20209F&}" + label
+        label = banner(items)
         lines.append(f"Dialogue: 0,{timestamp(start)},{timestamp(stop)},Banner,,0,0,0,,{label}")
     (directory / "warnings.ass").write_text(header + "\n".join(lines), encoding="utf-8")
     output = directory / "review.mp4"
